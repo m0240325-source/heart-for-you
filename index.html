@@ -1,0 +1,76 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Для тебя 💗</title>
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #080510;
+  font-family: Arial, sans-serif;
+}
+
+.heart {
+  position: relative;
+  width: 320px;
+  height: 300px;
+  animation: beat 1.4s infinite ease-in-out;
+}
+
+.word {
+  position: absolute;
+  color: #ff6db5;
+  font-size: 15px;
+  font-weight: bold;
+  white-space: nowrap;
+  text-shadow: 0 0 8px #ff3caa, 0 0 18px #ff3caa;
+  animation: shine 2s infinite alternate;
+}
+
+@keyframes beat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
+}
+
+@keyframes shine {
+  from { opacity: .55; color: #ff75bd; }
+  to { opacity: 1; color: #fff0fa; }
+}
+</style>
+</head>
+<body>
+<div class="heart" id="heart"></div>
+
+<script>
+const heart = document.getElementById("heart");
+
+for (let i = 0; i < 220; i++) {
+  const t = Math.random() * Math.PI * 2;
+  const r = Math.sqrt(Math.random());
+
+  const x = 16 * Math.pow(Math.sin(t), 3);
+  const y = -(13 * Math.cos(t) - 5 * Math.cos(2*t)
+    - 2 * Math.cos(3*t) - Math.cos(4*t));
+
+  const word = document.createElement("span");
+  word.className = "word";
+  word.textContent = "для тебя";
+
+  word.style.left = (160 + x * 7 * r) + "px";
+  word.style.top = (140 + y * 7 * r) + "px";
+  word.style.animationDelay = (Math.random() * 2) + "s";
+
+  heart.appendChild(word);
+}
+</script>
+</body>
+</html>
