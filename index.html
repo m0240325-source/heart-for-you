@@ -1,1 +1,107 @@
-
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Для тебя — анимированный цветок</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}
+canvas{display:block;width:100vw;height:100vh}
+.caption{position:fixed;top:8.1%;left:0;width:100%;text-align:center;color:#b9aeb6;
+font:12px/1.2 Arial,sans-serif;letter-spacing:.04em;opacity:.9;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="caption">для тебя:</div>
+<canvas id="scene"></canvas>
+<script>
+(() => {
+const canvas=document.getElementById('scene'),ctx=canvas.getContext('2d');
+let W,H,D,points=[],last=0;
+const TAU=Math.PI*2, chars="тылюбовь♥·:*";
+const rand=(a,b)=>a+Math.random()*(b-a);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function resize(){
+ D=Math.min(devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+ canvas.width=Math.round(W*D);canvas.height=Math.round(H*D);
+ ctx.setTransform(D,0,0,D,0,0); makeFlower();
+}
+function petal(layer,index,u,v){
+ // Слоистая роза: каждый лепесток — изогнутая объёмная поверхность.
+ const count=[8,11,14,17,19][layer], len=[.46,.57,.67,.75,.81][layer];
+ const phi=TAU*index/count+layer*.19;
+ const curl=.22+layer*.115;
+ const a=.12+curl*u*u+v*.34;
+ const width=len*Math.pow(Math.sin(Math.PI*u),.72);
+ const across=v*width;
+ let x=(.12+u*len)*Math.cos(phi)-across*Math.sin(phi);
+ let y=(.12+u*len)*Math.sin(phi)+across*Math.cos(phi);
+ let z=.34*Math.sin(Math.PI*u)+.12*Math.cos(v*Math.PI)+layer*.025;
+ // лёгкая волна по краям лепестков
+ z+=.055*Math.sin(v*3+u*5+layer)*u;
+ const ca=Math.cos(a),sa=Math.sin(a);
+ return {x:x*ca-z*.12*sa,y:y,z:x*sa*.12+z};
+}
+function makeFlower(){
+ points=[];
+ const layers=5;
+ for(let l=0;l<layers;l++){
+  const n=[8,11,14,17,19][l];
+  for(let i=0;i<n;i++) for(let a=0;a<15;a++) for(let b=0;b<9;b++){
+   const u=(a+.18+rand(-.18,.18))/15;
+   const v=(b-4+rand(-.35,.35))/4.5;
+   const p=petal(l,i,u,v);
+   points.push({...p,layer:l,seed:Math.random()*TAU,
+     glyph:chars[Math.floor(Math.random()*chars.length)],size:rand(.8,2.1)});
+  }
+ }
+ // Дополнительные искры внутри объёма цветка
+ for(let i=0;i<420;i++){
+  const a=rand(0,TAU),r=Math.sqrt(Math.random())*.72;
+  points.push({x:Math.cos(a)*r,y:Math.sin(a)*r,z:rand(-.28,.45),
+    layer:Math.floor(rand(0,5)),seed:rand(0,TAU),
+    glyph:chars[Math.floor(Math.random()*chars.length)],size:rand(.7,1.8)});
+ }
+}
+function ease(x){x=clamp(x,0,1);return x*x*(3-2*x)}
+function draw(now){
+ const t=(now/1000)%15, dt=Math.min(.04,(now-last)/1000||0);last=now;
+ ctx.clearRect(0,0,W,H);
+ const cx=W*.5,cy=H*.49, scale=Math.min(W*.235,H*.255);
+ const dissolve=ease((t-10.55)/2.15);
+ const appear=ease(t/.75);
+ const yaw=t*.48;
+ // Глубокие частицы слегка раздвигаются при рассыпании
+ for(const p of points){
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  const rx=p.x*c-p.z*s, rz=p.x*s+p.z*c;
+  const drift=dissolve;
+  const dx=Math.sin(p.seed*2.7+t*1.4)*drift*(.35+Math.abs(p.x));
+  const dy=(Math.cos(p.seed*1.9+t*1.7)*.55+Math.sin(t*3+p.seed)*.3)*drift;
+  const perspective=1/(1.65-rz*.34);
+  const x=cx+(rx+dx)*scale*perspective;
+  const y=cy+(p.y+dy)*scale*perspective;
+  const depth=clamp((rz+1.1)/2.2,0,1);
+  const pulse=.72+.28*Math.sin(t*3.1+p.seed);
+  const alpha=appear*(1-dissolve*.94)*pulse*(.57+depth*.43);
+  if(alpha<.025)continue;
+  const white=(p.layer===1||p.layer===3)&&Math.sin(p.seed*4+t)>.15;
+  const hue=white?330:clamp(326+p.layer*3+Math.sin(p.seed)*8,310,350);
+  const light=white?91:clamp(48+depth*18+Math.sin(p.seed+t)*7,38,72);
+  const color=white?`rgba(255,235,249,${alpha})`:`hsla(${hue},100%,${light}%,${alpha})`;
+  const size=p.size*(.72+depth*.55)*Math.max(.7,scale/125);
+  ctx.font=`${size}px monospace`;
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle=color;
+  ctx.shadowColor=white?'#ffd9f2':'#ff168c';
+  ctx.shadowBlur=white?3:5;
+  ctx.fillText(p.glyph,x,y);
+ }
+ ctx.shadowBlur=0;
+ requestAnimationFrame(draw);
+}
+addEventListener('resize',resize);resize();requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
