@@ -3,121 +3,297 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Для тебя 💗</title>
-
+<title>BLOOM</title>
 <style>
-* {
-  box-sizing: border-box;
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{
+ width:100%;height:100%;
+ overflow:hidden;
+ background:#000;
 }
-
-body {
-  margin: 0;
-  min-height: 100vh;
-  background: radial-gradient(ellipse at center, #30101f, #100711 75%);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  overflow: hidden;
-  font-family: Arial, sans-serif;
-}
-
-.container {
-  width: 100%;
-  text-align: center;
-  padding: 15px;
-}
-
-h1 {
-  color: #ffd5e7;
-  font-size: 25px;
-  letter-spacing: 3px;
-  text-shadow: 0 0 15px #ff3c91;
-  margin-bottom: 20px;
-}
-
-#heart {
-  width: min(94vw, 460px);
-  margin: auto;
-  display: grid;
-  grid-template-columns: repeat(35, 1fr);
-  gap: 2px 0;
-  transform: scale(1);
-}
-
-.word {
-  font-size: clamp(7px, 2.2vw, 11px);
-  font-weight: bold;
-  color: #ff8fc2;
-  white-space: nowrap;
-  text-shadow: 0 0 5px #ff238c, 0 0 12px #ff238c;
-  animation: shine 2s infinite alternate;
-}
-
-.word:nth-child(3n) {
-  color: #fff0f8;
-  animation-delay: .5s;
-}
-
-.word:nth-child(5n) {
-  color: #ffb6d8;
-  animation-delay: 1s;
-}
-
-@keyframes shine {
-  from {
-    opacity: .45;
-    filter: brightness(.8);
-  }
-  to {
-    opacity: 1;
-    filter: brightness(1.7);
-  }
-}
-
-.caption {
-  color: #ffd6e8;
-  margin-top: 25px;
-  font-size: 17px;
-  letter-spacing: 2px;
-  text-shadow: 0 0 12px #ff3c91;
+canvas{
+ display:block;
+ width:100%;
+ height:100%;
 }
 </style>
 </head>
-
 <body>
-<div class="container">
-  <h1>✦ ДЛЯ ТЕБЯ ✦</h1>
-  <div id="heart"></div>
-  <div class="caption">♡ ты особенный человек ♡</div>
-</div>
+<canvas id="bloom"></canvas>
 
 <script>
-const heart = document.getElementById("heart");
+const canvas=document.getElementById("bloom");
+const ctx=canvas.getContext("2d");
 
-const rows = 29;
-const cols = 35;
+let W,H,CX,CY,S;
+let particles=[];
+let start=performance.now();
 
-for (let row = 0; row < rows; row++) {
-  for (let col = 0; col < cols; col++) {
+const GLYPHS=[
+ "·","•","*","+","×","░","▒","▓",
+ ":",".","'","`","^","~","°"
+];
 
-    const x = (col - cols / 2) / 12;
-    const y = (rows / 2 - row) / 12;
+const COLORS=[
+ "#ff007f",
+ "#ff168b",
+ "#e90070",
+ "#ff4caa",
+ "#ff80c0",
+ "#ffffff",
+ "#f5dce9",
+ "#bd005c"
+];
 
-    const formula =
-      Math.pow(x*x + y*y - 1, 3) -
-      x*x*y*y*y;
-
-    if (formula <= 0) {
-      const word = document.createElement("span");
-      word.className = "word";
-      word.textContent = "для тебя";
-      heart.appendChild(word);
-    } else {
-      const empty = document.createElement("span");
-      heart.appendChild(empty);
-    }
-  }
+function resize(){
+ const dpr=Math.min(devicePixelRatio||1,2);
+ W=innerWidth;
+ H=innerHeight;
+ canvas.width=W*dpr;
+ canvas.height=H*dpr;
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ CX=W/2;
+ CY=H/2;
+ S=Math.min(W,H)/390;
 }
+
+window.addEventListener("resize",resize);
+resize();
+
+function rand(a,b){
+ return a+Math.random()*(b-a);
+}
+
+// Создание объёмных лепестков
+function createRose(){
+
+ particles=[];
+
+ const layers=[
+  {count:13,r:105,z:0.0,width:0.42},
+  {count:11,r:83,z:0.17,width:0.46},
+  {count:9,r:61,z:0.34,width:0.48},
+  {count:7,r:39,z:0.51,width:0.50},
+  {count:5,r:19,z:0.67,width:0.55}
+ ];
+
+ for(let layer=0;layer<layers.length;layer++){
+
+  const L=layers[layer];
+
+  for(let i=0;i<2200;i++){
+
+   const petal=Math.floor(Math.random()*L.count);
+   const u=rand(0.03,1);
+   const v=rand(-1,1);
+
+   let angle=
+    petal*Math.PI*2/L.count+
+    v*L.width*u;
+
+   let radius=L.r*u;
+
+   let x=Math.cos(angle)*radius;
+   let y=Math.sin(angle)*radius*.83;
+
+   // Изгиб и объём лепестка
+   let z=L.z+
+    Math.pow(v,2)*.24+
+    Math.sin(u*Math.PI)*.17+
+    Math.pow(u,3)*.10;
+
+   // Закручивание внутренней части
+   if(layer===4){
+    angle+=u*2.5;
+    x=Math.cos(angle)*radius;
+    y=Math.sin(angle)*radius;
+   }
+
+   const white=
+    Math.random()<
+    (layer===0?.12:.22);
+
+   particles.push({
+    x:x/100,
+    y:y/100,
+    z,
+    color:white?
+     COLORS[Math.random()<.5?5:6]:
+     COLORS[Math.floor(Math.random()*5)],
+    glyph:GLYPHS[
+     Math.floor(Math.random()*GLYPHS.length)
+    ],
+    size:rand(.65,1.3),
+    phase:rand(0,Math.PI*2),
+    speed:rand(.5,1.5),
+    seed:Math.random()*100
+   });
+  }
+ }
+
+ // Центр розы
+ for(let i=0;i<800;i++){
+  const a=rand(0,Math.PI*8);
+  const r=rand(0,.27);
+
+  particles.push({
+   x:Math.cos(a)*r,
+   y:Math.sin(a)*r,
+   z:.65+r,
+   color:COLORS[Math.random()<.3?5:0],
+   glyph:GLYPHS[Math.floor(Math.random()*GLYPHS.length)],
+   size:rand(.7,1.2),
+   phase:rand(0,6.28),
+   speed:rand(.5,1.5),
+   seed:Math.random()*100
+  });
+ }
+}
+
+createRose();
+
+function smooth(a,b,x){
+ let t=Math.max(0,Math.min(1,(x-a)/(b-a)));
+ return t*t*(3-2*t);
+}
+
+// Трёхмерное вращение
+function rotate(x,y,z,a){
+
+ let ca=Math.cos(a);
+ let sa=Math.sin(a);
+
+ let nx=x*ca-z*sa;
+ let nz=x*sa+z*ca;
+
+ let tilt=-.20;
+
+ let ny=y*Math.cos(tilt)-nz*Math.sin(tilt);
+ nz=y*Math.sin(tilt)+nz*Math.cos(tilt);
+
+ return [nx,ny,nz];
+}
+
+function draw(now){
+
+ const t=(now-start)/1000;
+
+ ctx.fillStyle="#000";
+ ctx.fillRect(0,0,W,H);
+
+ // Цикл появления и исчезновения
+ const cycle=t%22;
+
+ let appear=smooth(2,7,cycle);
+ let disappear=1-smooth(18,21,cycle);
+
+ let visibility=appear*disappear;
+
+ // Небольшое дыхание розы
+ let pulse=1+Math.sin(t*2)*.018;
+
+ // Медленное вращение
+ let rotation=t*.19;
+
+ let rendered=[];
+
+ for(const p of particles){
+
+  let x=p.x*pulse;
+  let y=p.y*pulse;
+  let z=p.z;
+
+  const pos=rotate(x,y,z,rotation);
+
+  x=pos[0];
+  y=pos[1];
+  z=pos[2];
+
+  // Рассеивание при переходе между состояниями
+  const scatter=1-visibility;
+
+  let dx=Math.sin(p.seed*13.7+t*.7)*2.1;
+  let dy=Math.cos(p.seed*9.3+t*.6)*2.1;
+
+  x+=dx*scatter;
+  y+=dy*scatter;
+
+  // Перспектива
+  let depth=4.2+z;
+  let perspective=3.1/depth;
+
+  let sx=CX+x*115*S*perspective;
+  let sy=CY+y*115*S*perspective;
+
+  // Лёгкое движение частиц
+  sy+=Math.sin(t*p.speed+p.phase)*.7;
+
+  if(sx< -20||sx>W+20||sy< -20||sy>H+20)
+   continue;
+
+  rendered.push({
+   x:sx,
+   y:sy,
+   z:depth,
+   color:p.color,
+   glyph:p.glyph,
+   size:p.size,
+   phase:p.phase
+  });
+ }
+
+ // Сортировка по глубине
+ rendered.sort((a,b)=>b.z-a.z);
+
+ for(const p of rendered){
+
+  let brightness=Math.max(
+   .42,
+   Math.min(1.2,1.35-p.z*.12)
+  );
+
+  let flicker=.76+
+   .24*Math.sin(t*2.5+p.phase);
+
+  ctx.globalAlpha=visibility*flicker;
+
+  ctx.fillStyle=p.color;
+
+  ctx.font=
+   `${Math.max(5,p.size*9*S)}px monospace`;
+
+  ctx.shadowBlur=3*S;
+  ctx.shadowColor=p.color;
+
+  ctx.fillText(
+   p.glyph,
+   p.x,
+   p.y
+  );
+ }
+
+ ctx.globalAlpha=1;
+ ctx.shadowBlur=0;
+
+ // Текст над розой
+ ctx.textAlign="center";
+ ctx.font="11px sans-serif";
+ ctx.fillStyle="#a99aa6";
+ ctx.globalAlpha=.75;
+
+ ctx.fillText(
+  "для тебя.",
+  CX,
+  CY- Math.min(W,H)*.35
+ );
+
+ ctx.globalAlpha=1;
+
+ requestAnimationFrame(draw);
+}
+
+requestAnimationFrame(draw);
+
 </script>
 </body>
 </html>
