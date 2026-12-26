@@ -89,12 +89,23 @@ function frame(t){
  }
  // Iris glow ring
  let flare=wake*b*(.35+.9*ss(SPIN_UP,BLINK2-.3,t)*(1-ss(BLINK2,BLINK2+1,t)))*(1-ss(DISSOLVE-.4,DISSOLVE,t));
- for(let i=0;i<24;i++)for(let j=0;j<240;j++){let rr=.44+.24*i/23,ang=2*Math.PI*j/239,x=rr*Math.cos(ang)+.9*lookX,y=rr*Math.sin(ang),[top,bot]=lids(x,b);if(y<top&&y>bot)put(x,y,1,[1,.12,.08],flare*.03*Math.exp(-((rr-.46)/.08)**2));}
+ for(let i=0;i<24;i++)for(let j=0;j<240;j++){let rr=.44+.24*i/23,ang=2*Math.PI*j/239,x=rr*Math.cos(ang)+.9*lookX,y=rr*Math.sin(ang),[top,bot]=lids(x,b);if(y<top&&y>bot)put(x,y,1,[1,.12,.08],flare*.03*Math.exp(-Math.pow((rr-.46)/.08,2)));}
  // Draw characters, bright areas use the message as the texture
  for(let [id,p] of cells){let l=p.lum,idx=clamp(l)*RAMP.length|0,ch=RAMP[Math.min(idx,RAMP.length-1)];if(l>.8)ch="i see you "[id%10];if(p.letters)ch="i see you "[id%10];let col=rgb(p.col,l*1.15);ctx.fillStyle=col;ctx.fillText(ch,(id%COLS)*CW,Math.floor(id/COLS)*CH);}
  // soft additive bloom
  ctx.save();ctx.globalCompositeOperation="screen";ctx.globalAlpha=.22;ctx.filter="blur(7px)";ctx.drawImage(canvas,0,0);ctx.restore();
 }
+// Tap once on the animation to request true fullscreen where the browser allows it.
+let fullscreenTried=false;
+async function enterFullscreen(){
+  if(fullscreenTried)return;
+  fullscreenTried=true;
+  try{
+    const el=document.documentElement;
+    if(!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen();
+  }catch(e){ /* Some Telegram/in-app browsers do not allow fullscreen. */ }
+}
+document.addEventListener("pointerdown",enterFullscreen,{once:true});
 let start=performance.now();function loop(now){let t=((now-start)/1000)%10;frame(t);requestAnimationFrame(loop);}requestAnimationFrame(loop);
 })();
 </script>
