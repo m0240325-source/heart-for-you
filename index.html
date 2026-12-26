@@ -1,814 +1,646 @@
-
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta charset="utf-8">
 <title>bloom3d</title>
 <style>
-*{margin:0;padding:0}
-html,body{
- width:100%;height:100%;
- overflow:hidden;background:#000;
-}
-canvas{
- width:100%;height:100%;
- display:block;
-}
+  html, body { margin:0; padding:0; height:100%; background:#000; overflow:hidden; }
+  canvas { display:block; margin:0 auto; }
 </style>
 </head>
 <body>
-<canvas id="screen"></canvas>
-
+<canvas id="c" width="960" height="760"></canvas>
 <script>
 "use strict";
 
-// =====================================
-// ORIGINAL BLOOM3D - JAVASCRIPT PORT
-// =====================================
+// ---------------- config ----------------
+const W = 960, H = 760;
+const FONT_SIZE = 10;
+const FPS_RECORD = 30;
+const DURATION = 10.0;
+const MESSAGE = "let it bloom ";
+const TYPED = "bloom()";
+const RAMP = ".:;=+*xo%#&@";
+const GLITCH = "01<>{}[]#$%&*+=?!ABXZ";
+const BG = "#000000";
+const ELEV = 55 * Math.PI / 180;
+const SCALE = 265;
+const CY = H * 0.56;
+const LIGHT = [-0.45, -0.75, 0.9];
 
-const W=960,H=760;
-const FONT_SIZE=10;
-const FPS=30;
-const DURATION=10;
-
-const MESSAGE="let it bloom ";
-const TYPED="bloom()";
-const RAMP=".:;=+*xo%#&@";
-const GLITCH="01<>{}[]#$%&*+=?!ABXZ";
-
-const ELEV=55*Math.PI/180;
-const SCALE=265;
-const CY=H*.56;
-
-const LIGHT=[-.45,-.75,.9];
-const WIND=[1.7,0,.75];
-
-const LAYERS=[
- [6,1,.34,80,2,5.2,.70,0,1],
- [6,.80,.30,58,2.3,5.5,.50,Math.PI/6,.95],
- [5,.62,.27,40,2.6,5.8,.35,.30,.90],
- [4,.46,.24,26,2.9,6.1,.20,.90,.85]
+const LAYERS = [
+  [6, 1.00, 0.34, 80, 2.0, 5.2, 0.70, 0.00, 1.00],
+  [6, 0.80, 0.30, 58, 2.3, 5.5, 0.50, Math.PI / 6, 0.95],
+  [5, 0.62, 0.27, 40, 2.6, 5.8, 0.35, 0.30, 0.90],
+  [4, 0.46, 0.24, 26, 2.9, 6.1, 0.20, 0.90, 0.85],
 ];
+const BLOW_START = 7.6;
 
-const BLOW_START=7.6;
-
-const canvas=document.getElementById("screen");
-const ctx=canvas.getContext("2d",{alpha:false});
-
-canvas.width=W;
-canvas.height=H;
-
-const font="bold 10px Consolas, monospace";
-ctx.font=font;
-
-const cw=ctx.measureText("M").width;
-const ch=12;
-
-const COLS=Math.floor(W/cw);
-const ROWS=Math.floor(H/ch);
-const SIZE=COLS*ROWS;
-
-const TAU=Math.PI*2;
-
-// =====================================
-// SEEDED RANDOM
-// =====================================
-
-function RNG(seed){
- let x=seed>>>0;
- return function(){
-  x=(x+0x6D2B79F5)|0;
-  let t=Math.imul(x^(x>>>15),1|x);
-  t=(t+Math.imul(t^(t>>>7),61|t))^t;
-  return ((t^(t>>>14))>>>0)/4294967296;
- };
+// ---------------- rng (mulberry32) ----------------
+function makeRng(seed) {
+  let s = seed >>> 0;
+  const next = () => {
+    s |= 0; s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const normal = () => {
+    let u = 0, v = 0;
+    while (u === 0) u = next();
+    while (v === 0) v = next();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+  return {
+    random: next,
+    normal,
+    uniform: (a, b) => a + (b - a) * next(),
+    integers: (a, b) => Math.floor(a + (b - a) * next()),
+  };
 }
 
-const random=RNG(11);
+// ---------------- canvas / font ----------------
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d", { alpha: false });
+const FONT = `bold ${FONT_SIZE}px Consolas, Menlo, "DejaVu Sans Mono", "Liberation Mono", "Courier New", monospace`;
+ctx.font = FONT;
+const cw = Math.ceil(ctx.measureText("M").width);
+const ch = FONT_SIZE + 2;
+const COLS = Math.floor(W / cw);
+const ROWS = Math.floor(H / ch);
 
-function rand(a,b){
- return a+(b-a)*random();
+// ---------------- helpers ----------------
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+function ss(a, b, x) {
+  const k = clamp((x - a) / (b - a), 0, 1);
+  return k * k * (3 - 2 * k);
+}
+function randnArr(rng, n) {
+  const a = new Float64Array(n);
+  for (let i = 0; i < n; i++) a[i] = rng.normal();
+  return a;
 }
 
-function randInt(n){
- return Math.floor(random()*n);
+// ---------------- setup data ----------------
+const RAMP_ARR = RAMP.split("");
+const LETTERS = MESSAGE.split("").filter(c => c !== " ");
+const MSG_GRID = [];
+for (let r = 0; r < ROWS; r++) {
+  const row = new Array(COLS);
+  for (let c = 0; c < COLS; c++) row[c] = MESSAGE[(r * COLS + c) % MESSAGE.length];
+  MSG_GRID.push(row);
 }
 
-function clamp(x,a,b){
- return Math.max(a,Math.min(b,x));
+const rng11 = makeRng(11);
+const SETTLE = new Float64Array(ROWS * COLS);
+for (let i = 0; i < SETTLE.length; i++) SETTLE[i] = 0.12 + rng11.random() * 0.5;
+
+const U = 64, V = 45;
+const uu = new Float64Array(U);
+for (let i = 0; i < U; i++) uu[i] = i / (U - 1);
+const vv = new Float64Array(V);
+for (let i = 0; i < V; i++) vv[i] = -1 + 2 * i / (V - 1);
+
+// petal parameters
+const pet = { theta: [], L: [], W: [], open: [], t0: [], t1: [], curl: [], tint: [], delay: [] };
+const rngP = makeRng(11);
+for (let li = 0; li < LAYERS.length; li++) {
+  const [n, L, Wd, op, t0, t1, curl, az, tint] = LAYERS[li];
+  for (let k = 0; k < n; k++) {
+    pet.theta.push(az + 2 * Math.PI * k / n + (rngP.random() * 2 - 1) * 0.08);
+    pet.L.push(L * (0.95 + rngP.random() * 0.1));
+    pet.W.push(Wd);
+    pet.open.push(op * Math.PI / 180);
+    pet.t0.push(t0 + (rngP.random() * 2 - 1) * 0.1);
+    pet.t1.push(t1);
+    pet.curl.push(curl);
+    pet.tint.push(tint * (0.8 + rngP.random() * 0.3));
+    pet.delay.push(BLOW_START + 0.22 * li + rngP.random() * 0.35);
+  }
 }
+const P = pet.theta.length;
+const NPET = P * U * V;
 
-function ss(a,b,x){
- const k=clamp((x-a)/(b-a),0,1);
- return k*k*(3-2*k);
+const rngJ = makeRng(11);
+const JIT = new Float64Array(NPET * 3);
+for (let i = 0; i < NPET; i++) {
+  JIT[i * 3] = rngJ.normal() * 0.6;
+  JIT[i * 3 + 1] = rngJ.normal() * 0.6;
+  JIT[i * 3 + 2] = rngJ.normal() * 0.9;
 }
+const PID = new Int32Array(NPET);
+for (let i = 0; i < NPET; i++) PID[i] = Math.floor(rngJ.random() * 10000);
 
-function norm(v){
- const l=Math.hypot(v[0],v[1],v[2])+1e-9;
- return [v[0]/l,v[1]/l,v[2]/l];
-}
-
-function dot(a,b){
- return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-}
-
-function cross(a,b){
- return [
-  a[1]*b[2]-a[2]*b[1],
-  a[2]*b[0]-a[0]*b[2],
-  a[0]*b[1]-a[1]*b[0]
- ];
-}
-
-// =====================================
-// PETAL DATA
-// =====================================
-
-const U=64,V=45;
-const P=[];
-
-for(let li=0;li<LAYERS.length;li++){
- const [n,L,Wd,op,t0,t1,curl,az,tint]=LAYERS[li];
-
- for(let k=0;k<n;k++){
-  P.push({
-   theta:az+TAU*k/n+rand(-.08,.08),
-   L:L*rand(.95,1.05),
-   W:Wd,
-   open:op*Math.PI/180,
-   t0:t0+rand(-.1,.1),
-   t1,
-   curl,
-   tint:tint*rand(.8,1.1),
-   delay:BLOW_START+.22*li+rand(0,.35)
-  });
- }
-}
-
-const PN=P.length;
-const NPET=PN*U*V;
-
-const JIT=new Float32Array(NPET*3);
-const PID=new Int32Array(NPET);
-
-for(let i=0;i<NPET;i++){
- JIT[i*3]=rand(-1,1)*.6;
- JIT[i*3+1]=rand(-1,1)*.6;
- JIT[i*3+2]=rand(-1,1)*.9;
- PID[i]=randInt(10000);
-}
-
-// =====================================
-// COLORS
-// =====================================
-
-const STOPS=[
- [.70,.02,.20],
- [1,.12,.38],
- [1,.42,.62],
- [1,.80,.84]
+// petal colors
+const STOPS = [
+  [0.70, 0.02, 0.20],
+  [1.00, 0.12, 0.38],
+  [1.00, 0.42, 0.62],
+  [1.00, 0.80, 0.84],
 ];
-
-const PCOL=new Float32Array(NPET*3);
-const AO=new Float32Array(NPET);
-
-for(let p=0;p<PN;p++){
- for(let i=0;i<U;i++){
-  const cu=i/(U-1)*3;
-  const i0=Math.min(Math.floor(cu),2);
-  const fr=cu-i0;
-
-  const base=[
-   STOPS[i0][0]*(1-fr)+STOPS[i0+1][0]*fr,
-   STOPS[i0][1]*(1-fr)+STOPS[i0+1][1]*fr,
-   STOPS[i0][2]*(1-fr)+STOPS[i0+1][2]*fr
-  ];
-
-  for(let j=0;j<V;j++){
-   const id=(p*U+i)*V+j;
-   const tint=P[p].tint;
-
-   for(let c=0;c<3;c++)
-    PCOL[id*3+c]=base[c]*tint;
-
-   const uu=i/(U-1);
-   const vv=j/(V-1)*2-1;
-
-   AO[id]=(
-    .25+.75*Math.pow(uu,.8)
-   )*(1-.35*Math.pow(Math.abs(vv),3));
+const UCOL = [];
+for (let u = 0; u < U; u++) {
+  const cu = u / (U - 1) * (STOPS.length - 1);
+  const i0 = Math.min(Math.floor(cu), STOPS.length - 2);
+  const fr = cu - i0;
+  UCOL.push([
+    STOPS[i0][0] * (1 - fr) + STOPS[i0 + 1][0] * fr,
+    STOPS[i0][1] * (1 - fr) + STOPS[i0 + 1][1] * fr,
+    STOPS[i0][2] * (1 - fr) + STOPS[i0 + 1][2] * fr,
+  ]);
+}
+const PCOL = new Float64Array(NPET * 3);
+for (let p = 0; p < P; p++) {
+  for (let u = 0; u < U; u++) {
+    for (let v = 0; v < V; v++) {
+      const idx = ((p * U + u) * V + v) * 3;
+      const tint = pet.tint[p];
+      PCOL[idx] = UCOL[u][0] * tint;
+      PCOL[idx + 1] = UCOL[u][1] * tint;
+      PCOL[idx + 2] = UCOL[u][2] * tint;
+    }
   }
- }
 }
 
-// =====================================
-// FLOWER CENTER
-// =====================================
-
-const NC=2600;
-
-const CR=new Float32Array(NC);
-const CA=new Float32Array(NC);
-const CJIT=new Float32Array(NC*3);
-const CPID=new Int32Array(NC);
-const CCOL=new Float32Array(NC*3);
-
-for(let i=0;i<NC;i++){
- CR[i]=Math.sqrt((i+.5)/NC);
- CA[i]=i*2.39996323;
-
- CJIT[i*3]=rand(-1,1)*.5;
- CJIT[i*3+1]=rand(-1,1)*.5;
- CJIT[i*3+2]=rand(-1,1)*.9;
-
- CPID[i]=randInt(10000);
-
- const r=CR[i];
- CCOL[i*3]=1;
- CCOL[i*3+1]=.85*(1-r)+.45*r;
- CCOL[i*3+2]=.35*(1-r)+.08*r;
+// AO
+const AO = new Float64Array(NPET);
+for (let p = 0; p < P; p++) {
+  for (let u = 0; u < U; u++) {
+    const au = 0.25 + 0.75 * Math.pow(u / (U - 1), 0.8);
+    for (let v = 0; v < V; v++) {
+      const av = 1 - 0.35 * Math.pow(Math.abs(-1 + 2 * v / (V - 1)), 3);
+      AO[(p * U + u) * V + v] = au * av;
+    }
+  }
 }
 
-// =====================================
-// CAMERA
-// =====================================
+// centre particles
+const NC = 2600;
+const C_R = new Float64Array(NC);
+const C_A = new Float64Array(NC);
+const C_JIT = new Float64Array(NC * 3);
+const C_PID = new Int32Array(NC);
+const C_COL = new Float64Array(NC * 3);
+const rngC = makeRng(11);
+for (let k = 0; k < NC; k++) {
+  C_R[k] = Math.sqrt((k + 0.5) / NC);
+  C_A[k] = k * 2.39996323;
+  C_JIT[k * 3] = rngC.normal() * 0.5;
+  C_JIT[k * 3 + 1] = rngC.normal() * 0.5;
+  C_JIT[k * 3 + 2] = rngC.normal() * 0.9;
+  C_PID[k] = Math.floor(rngC.random() * 10000);
+  const r = C_R[k];
+  C_COL[k * 3] = 1.0 * (1 - r) + 1.0 * r;
+  C_COL[k * 3 + 1] = 0.85 * (1 - r) + 0.45 * r;
+  C_COL[k * 3 + 2] = 0.35 * (1 - r) + 0.08 * r;
+}
+const C_DELAY = BLOW_START + 1.15;
 
-const CAM_D=[
- 0,
- -Math.cos(ELEV),
- Math.sin(ELEV)
-];
+// ---------------- geometry funcs ----------------
+const du = 1 / (U - 1);
 
-const CAM_UP=[
- 0,
- Math.sin(ELEV),
- Math.cos(ELEV)
-];
+function petals(t) {
+  const pts = new Float64Array(NPET * 3);
+  const nrm = new Float64Array(NPET * 3);
+  const delay = new Float64Array(NPET);
 
-const LIGHT_N=norm(LIGHT);
-const HALF=norm([
- LIGHT_N[0]+CAM_D[0],
- LIGHT_N[1]+CAM_D[1],
- LIGHT_N[2]+CAM_D[2]
-]);
+  for (let p = 0; p < P; p++) {
+    const prog = ss(pet.t0[p], pet.t1[p], t);
+    const alpha = Math.PI / 30 + (pet.open[p] - Math.PI / 30) * prog; // ~6 deg base
+    const Lr = pet.L[p];
+    const curl = pet.curl[p] * prog;
+    const th = pet.theta[p];
+    const Wd = pet.W[p];
+    const cosT = Math.cos(th), sinT = Math.sin(th);
 
-// =====================================
-// PETAL GEOMETRY
-// =====================================
+    // integrate rho, z along u
+    const rho = new Float64Array(U);
+    const zz = new Float64Array(U);
+    let rAcc = 0, zAcc = 0;
+    for (let u = 0; u < U; u++) {
+      const uf = uu[u];
+      const phi = alpha * (0.25 + 0.75 * uf) + curl * uf * uf;
+      const sinp = Math.sin(phi), cosp = Math.cos(phi);
+      if (u > 0) {
+        rAcc += sinp * du * Lr;
+        zAcc += cosp * du * Lr;
+      }
+      rho[u] = rAcc;
+      zz[u] = zAcc;
+    }
 
-const pos=new Float32Array(NPET*3);
-const normals=new Float32Array(NPET*3);
-
-function buildPetals(t){
- const du=1/(U-1);
-
- for(let p=0;p<PN;p++){
-  const pet=P[p];
-
-  const prog=ss(pet.t0,pet.t1,t);
-
-  const alpha=.104719755+
-   (pet.open-.104719755)*prog;
-
-  const rho=new Float32Array(U);
-  const zline=new Float32Array(U);
-  const phi=new Float32Array(U);
-
-  for(let i=0;i<U;i++){
-   const u=i/(U-1);
-
-   phi[i]=alpha*(.25+.75*u)+
-          pet.curl*prog*u*u;
-
-   rho[i]=Math.sin(phi[i])*du*pet.L+
-          (i?rho[i-1]:0);
-
-   zline[i]=Math.cos(phi[i])*du*pet.L+
-            (i?zline[i-1]:0);
+    for (let u = 0; u < U; u++) {
+      const uf = uu[u];
+      const phi = alpha * (0.25 + 0.75 * uf) + curl * uf * uf;
+      const sinp = Math.sin(phi), cosp = Math.cos(phi);
+      const w = Wd * Math.pow(Math.sin(Math.PI * Math.pow(uf, 1.6)), 0.7);
+      for (let v = 0; v < V; v++) {
+        const vf = vv[v];
+        const off_t = vf * w;
+        const off_n = 0.55 * vf * vf * w;
+        const R = 0.04 + rho[u] - off_n * cosp;
+        const Z = zz[u] + off_n * sinp;
+        const x = R * cosT - off_t * sinT;
+        const y = R * sinT + off_t * cosT;
+        const idx = (p * U + u) * V + v;
+        pts[idx * 3] = x;
+        pts[idx * 3 + 1] = y;
+        pts[idx * 3 + 2] = Z;
+        delay[idx] = pet.delay[p];
+      }
+    }
   }
 
-  for(let i=0;i<U;i++){
-   const u=i/(U-1);
-
-   const width=pet.W*
-    Math.pow(Math.sin(Math.PI*Math.pow(u,1.6)),.7);
-
-   for(let j=0;j<V;j++){
-    const v=j/(V-1)*2-1;
-
-    const offT=v*width;
-    const offN=.55*v*v*width;
-
-    const R=.04+rho[i]-offN*Math.cos(phi[i]);
-    const Z=zline[i]+offN*Math.sin(phi[i]);
-
-    const th=pet.theta;
-
-    const x=R*Math.cos(th)-offT*Math.sin(th);
-    const y=R*Math.sin(th)+offT*Math.cos(th);
-
-    const id=(p*U+i)*V+j;
-
-    pos[id*3]=x;
-    pos[id*3+1]=y;
-    pos[id*3+2]=Z;
-   }
+  // normals via finite differences along u and v (per petal, per grid)
+  for (let p = 0; p < P; p++) {
+    for (let u = 0; u < U; u++) {
+      for (let v = 0; v < V; v++) {
+        const idx = (p * U + u) * V + v;
+        const iu0 = (p * U + Math.max(u - 1, 0)) * V + v;
+        const iu1 = (p * U + Math.min(u + 1, U - 1)) * V + v;
+        const iv0 = (p * U + u) * V + Math.max(v - 1, 0);
+        const iv1 = (p * U + u) * V + Math.min(v + 1, V - 1);
+        const ax = pts[iu1 * 3] - pts[iu0 * 3];
+        const ay = pts[iu1 * 3 + 1] - pts[iu0 * 3 + 1];
+        const az = pts[iu1 * 3 + 2] - pts[iu0 * 3 + 2];
+        const bx = pts[iv1 * 3] - pts[iv0 * 3];
+        const by = pts[iv1 * 3 + 1] - pts[iv0 * 3 + 1];
+        const bz = pts[iv1 * 3 + 2] - pts[iv0 * 3 + 2];
+        // cross(a,b)
+        let nx = ay * bz - az * by;
+        let ny = az * bx - ax * bz;
+        let nz = ax * by - ay * bx;
+        const len = Math.hypot(nx, ny, nz) + 1e-9;
+        nx /= len; ny /= len; nz /= len;
+        nrm[idx * 3] = nx;
+        nrm[idx * 3 + 1] = ny;
+        nrm[idx * 3 + 2] = nz;
+      }
+    }
   }
 
-  // Surface normals
-  for(let i=0;i<U;i++){
-   for(let j=0;j<V;j++){
-    const id=(p*U+i)*V+j;
-
-    const ia=Math.max(0,i-1);
-    const ib=Math.min(U-1,i+1);
-    const ja=Math.max(0,j-1);
-    const jb=Math.min(V-1,j+1);
-
-    const a=(p*U+ia)*V+j;
-    const b=(p*U+ib)*V+j;
-    const c=(p*U+i)*V+ja;
-    const d=(p*U+i)*V+jb;
-
-    const dx=[
-     pos[b*3]-pos[a*3],
-     pos[b*3+1]-pos[a*3+1],
-     pos[b*3+2]-pos[a*3+2]
-    ];
-
-    const dy=[
-     pos[d*3]-pos[c*3],
-     pos[d*3+1]-pos[c*3+1],
-     pos[d*3+2]-pos[c*3+2]
-    ];
-
-    const n=norm(cross(dx,dy));
-
-    normals[id*3]=n[0];
-    normals[id*3+1]=n[1];
-    normals[id*3+2]=n[2];
-   }
-  }
- }
+  return { pts, nrm, delay };
 }
 
-// =====================================
-// CENTER GEOMETRY
-// =====================================
-
-function centerPosition(i,t){
- const rc=.17*ss(3,5.5,t);
- const r=CR[i]*rc;
- return [
-  r*Math.cos(CA[i]),
-  r*Math.sin(CA[i]),
-  .10+.10*(1-CR[i]*CR[i])*ss(3,5.5,t)
- ];
+const centerPts = new Float64Array(NC * 3);
+const centerNrm = new Float64Array(NC * 3);
+function centre(t) {
+  const rc = 0.17 * ss(3.0, 5.5, t);
+  const zf = 0.10 + 0.10 * ss(3, 5.5, t);
+  for (let i = 0; i < NC; i++) {
+    const r = C_R[i] * rc;
+    centerPts[i * 3] = r * Math.cos(C_A[i]);
+    centerPts[i * 3 + 1] = r * Math.sin(C_A[i]);
+    centerPts[i * 3 + 2] = zf * (1 - C_R[i] * C_R[i]);
+    let nx = Math.cos(C_A[i]) * C_R[i] * 0.7;
+    let ny = Math.sin(C_A[i]) * C_R[i] * 0.7;
+    let nz = 1.0;
+    const len = Math.hypot(nx, ny, nz);
+    nx /= len; ny /= len; nz /= len;
+    centerNrm[i * 3] = nx;
+    centerNrm[i * 3 + 1] = ny;
+    centerNrm[i * 3 + 2] = nz;
+  }
+  return { pts: centerPts, nrm: centerNrm };
 }
 
-function centerNormal(i){
- return norm([
-  Math.cos(CA[i])*CR[i]*.7,
-  Math.sin(CA[i])*CR[i]*.7,
-  1
- ]);
+const CAM_D = [0, -Math.cos(ELEV), Math.sin(ELEV)];
+const CAM_UP = [0, Math.sin(ELEV), Math.cos(ELEV)];
+const LIGHT_LEN = Math.hypot(...LIGHT);
+const LIGHT_N = LIGHT.map(x => x / LIGHT_LEN);
+const HALF_RAW = [LIGHT_N[0] + CAM_D[0], LIGHT_N[1] + CAM_D[1], LIGHT_N[2] + CAM_D[2]];
+const HALF_LEN = Math.hypot(...HALF_RAW);
+const HALF = HALF_RAW.map(x => x / HALF_LEN);
+const WIND = [1.7, 0.0, 0.75];
+
+// preallocate render buffers
+const TOTAL = NPET + NC;
+const posBuf = new Float64Array(TOTAL * 3);
+const nrmBuf = new Float64Array(TOTAL * 3);
+const colBuf = new Float64Array(TOTAL * 3);
+const delayBuf = new Float64Array(TOTAL);
+const jitBuf = new Float64Array(TOTAL * 3);
+const aoBuf = new Float64Array(TOTAL);
+const pidBuf = new Int32Array(TOTAL);
+
+const Lg = new Float64Array(ROWS * COLS);
+const Cg = new Float64Array(ROWS * COLS * 3);
+const Dg = new Float64Array(ROWS * COLS);
+const Fg = new Uint8Array(ROWS * COLS);
+const Pg = new Int32Array(ROWS * COLS);
+
+function rasterize(t) {
+  const { pts: pp, nrm: pn, delay: pdelay } = petals(t);
+  const { pts: cp, nrm: cn } = centre(t);
+
+  // merge
+  posBuf.set(pp, 0);
+  posBuf.set(cp, NPET * 3);
+  nrmBuf.set(pn, 0);
+  nrmBuf.set(cn, NPET * 3);
+  colBuf.set(PCOL, 0);
+  colBuf.set(C_COL, NPET * 3);
+  delayBuf.set(pdelay, 0);
+  for (let i = 0; i < NC; i++) delayBuf[NPET + i] = C_DELAY;
+  jitBuf.set(JIT, 0);
+  jitBuf.set(C_JIT, NPET * 3);
+  aoBuf.set(AO, 0);
+  for (let i = 0; i < NC; i++) aoBuf[NPET + i] = 1;
+  pidBuf.set(PID, 0);
+  pidBuf.set(C_PID, NPET);
+
+  let s = ss(0.9, 2.6, t) * (1 + 0.02 * Math.sin(2 * Math.PI * (t - 6) / 2.4) * ss(6, 6.8, t));
+  if (s <= 0) return false;
+
+  const yaw = 0.4 + 0.32 * t;
+  const cy_ = Math.cos(yaw), sy_ = Math.sin(yaw);
+
+  // rotate + scale
+  for (let i = 0; i < TOTAL; i++) {
+    const x = posBuf[i * 3], y = posBuf[i * 3 + 1], z = posBuf[i * 3 + 2];
+    posBuf[i * 3] = (x * cy_ - y * sy_) * s;
+    posBuf[i * 3 + 1] = (x * sy_ + y * cy_) * s;
+    posBuf[i * 3 + 2] = z * s;
+    const nx = nrmBuf[i * 3], ny = nrmBuf[i * 3 + 1], nz = nrmBuf[i * 3 + 2];
+    nrmBuf[i * 3] = nx * cy_ - ny * sy_;
+    nrmBuf[i * 3 + 1] = nx * sy_ + ny * cy_;
+    nrmBuf[i * 3 + 2] = nz;
+  }
+
+  Lg.fill(0);
+  Cg.fill(0);
+  Dg.fill(-3.0);
+  Fg.fill(0);
+  Pg.fill(0);
+  // track whether pixel has been written
+  const filled = new Uint8Array(ROWS * COLS);
+
+  const SCALE_F = SCALE;
+
+  for (let i = 0; i < TOTAL; i++) {
+    const tau = Math.max(0, t - delayBuf[i]);
+    const brk = Math.max(0, tau - 0.3);
+    let x = posBuf[i * 3], y = posBuf[i * 3 + 1], z = posBuf[i * 3 + 2];
+
+    if (tau > 0) {
+      const t2 = tau * tau * 1.5;
+      const jf = Math.pow(brk, 1.5) * 0.9;
+      x += WIND[0] * t2 + jitBuf[i * 3] * jf;
+      y += WIND[1] * t2 + jitBuf[i * 3 + 1] * jf;
+      z += WIND[2] * t2 + jitBuf[i * 3 + 2] * jf;
+      z += 0.1 * Math.sin(tau * 5 + (pidBuf[i] % 7)) * brk;
+    }
+
+    const keep = (brk === 0) || (pidBuf[i] % 9 === 0);
+    const fade = clamp(1 - tau / 1.5, 0, 1) * (keep ? 1 : 0);
+    if (fade <= 0) continue;
+    const flying = brk > 0 ? 1 : 0;
+
+    const depth = x * CAM_D[0] + y * CAM_D[1] + z * CAM_D[2];
+    let nx = nrmBuf[i * 3], ny = nrmBuf[i * 3 + 1], nz = nrmBuf[i * 3 + 2];
+    const nd0 = nx * CAM_D[0] + ny * CAM_D[1] + nz * CAM_D[2];
+    if (nd0 < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    const nd = Math.abs(nd0);
+    const diff = Math.max(nx * LIGHT_N[0] + ny * LIGHT_N[1] + nz * LIGHT_N[2], 0);
+    let spec = nx * HALF[0] + ny * HALF[1] + nz * HALF[2];
+    spec = Math.max(spec, 0);
+    spec = Math.pow(spec, 24);
+    const lum = (0.25 + 0.95 * diff + 0.3 * Math.pow(1 - nd, 2)) * (0.35 + 0.65 * aoBuf[i]);
+    const dof = 0.55 + 0.45 * clamp((depth + 0.8) / 1.6, 0, 1);
+    const cr = colBuf[i * 3], cg = colBuf[i * 3 + 1], cb = colBuf[i * 3 + 2];
+    const kr = lum * 1.2 * dof * fade;
+    const rgbR = cr * kr + 0.45 * spec * dof * fade;
+    const rgbG = cg * kr + 0.45 * spec * dof * fade;
+    const rgbB = cb * kr + 0.45 * spec * dof * fade;
+    const lumt = clamp((lum + 0.45 * spec) * dof * fade, 0, 1);
+
+    const k = 5.0 / (5.0 - depth);
+    const sx = x * k;
+    const sy = (x * CAM_UP[0] + y * CAM_UP[1] + z * CAM_UP[2]) * k;
+    const c = Math.floor((W / 2 + sx * SCALE_F) / cw);
+    const r = Math.floor((CY - sy * SCALE_F) / ch);
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) continue;
+
+    const idx = r * COLS + c;
+    if (!filled[idx] || depth > Dg[idx]) {
+      filled[idx] = 1;
+      Lg[idx] = lumt;
+      Cg[idx * 3] = rgbR;
+      Cg[idx * 3 + 1] = rgbG;
+      Cg[idx * 3 + 2] = rgbB;
+      Dg[idx] = depth;
+      Fg[idx] = flying;
+      Pg[idx] = pidBuf[i];
+    }
+  }
+
+  return true;
 }
 
-// =====================================
-// RASTERIZER
-// =====================================
-
-const Lg=new Float32Array(SIZE);
-const Cg=new Float32Array(SIZE*3);
-const Dg=new Float32Array(SIZE);
-const Fg=new Uint8Array(SIZE);
-const Pg=new Int32Array(SIZE);
-
-const firstOn=new Float32Array(SIZE);
-const SETTLE=new Float32Array(SIZE);
-
-const LETTERS=[...MESSAGE].filter(c=>c!==" ");
-
-for(let i=0;i<SIZE;i++){
- firstOn[i]=Infinity;
- SETTLE[i]=.12+rand(0,.5);
+function edgeChars() {
+  const F = new Float64Array(ROWS * COLS);
+  for (let i = 0; i < ROWS * COLS; i++) F[i] = Lg[i] > 0.03 ? Dg[i] : -3.0;
+  const edge = new Uint8Array(ROWS * COLS);
+  const ech = new Array(ROWS * COLS);
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const idx = r * COLS + c;
+      if (Lg[idx] <= 0.03) { ech[idx] = " "; continue; }
+      const f = F[idx];
+      const fl = c > 0 ? F[idx - 1] : -3.0;
+      const fr = c < COLS - 1 ? F[idx + 1] : -3.0;
+      const fu = r > 0 ? F[idx - COLS] : -3.0;
+      const fd = r < ROWS - 1 ? F[idx + COLS] : -3.0;
+      let maxjump = Math.max(Math.abs(f - fl), Math.abs(f - fr), Math.abs(f - fu), Math.abs(f - fd));
+      const maxnb = Math.max(fl, fr, fu, fd);
+      let isEdge = maxjump > 0.35 && (maxjump > 2.0 || f >= maxnb);
+      if (isEdge && Fg[idx]) isEdge = false;
+      edge[idx] = isEdge ? 1 : 0;
+      if (isEdge) {
+        const gx = (fr - fl) / cw;
+        const gy = (fd - fu) / ch;
+        const a = ((Math.atan2(-gx, -gy) * 180 / Math.PI) % 180 + 180) % 180;
+        if (a < 22.5 || a >= 157.5) ech[idx] = "-";
+        else if (a < 67.5) ech[idx] = "/";
+        else if (a < 112.5) ech[idx] = "|";
+        else ech[idx] = "\\";
+      }
+    }
+  }
+  return { edge, ech };
 }
 
-const glyphCache=new Map();
-
-function glyph(ch,r,g,b){
- const key=ch+"|"+r+","+g+","+b;
-
- if(glyphCache.has(key))
-  return glyphCache.get(key);
-
- const c=document.createElement("canvas");
- c.width=Math.ceil(cw)+2;
- c.height=ch=== " " ? 12 : 13;
-
- const x=c.getContext("2d");
- x.font=font;
- x.textBaseline="top";
- x.fillStyle=`rgb(${r},${g},${b})`;
- x.fillText(ch,0,0);
-
- glyphCache.set(key,c);
- return c;
+// ---------------- text layer ----------------
+function textLayer(t, gen) {
+  const out = [];
+  const row = Math.floor(CY / ch);
+  const blink = (t * 2.2) % 1 < 0.55;
+  if (t < 0.3) {
+    if (blink) out.push(["_", Math.floor(COLS / 2), row, [220, 230, 255]]);
+  } else if (t < 0.85) {
+    const n = Math.floor((t - 0.3) / 0.55 * TYPED.length) + 1;
+    const s = TYPED.slice(0, n) + "_";
+    const c0 = Math.floor(COLS / 2) - Math.floor(TYPED.length / 2);
+    for (let i = 0; i < s.length; i++) out.push([s[i], c0 + i, row, [220, 230, 255]]);
+  } else if (t < 1.3) {
+    const f = 1 - (t - 0.85) / 0.45;
+    const c0 = Math.floor(COLS / 2) - Math.floor(TYPED.length / 2);
+    for (let i = 0; i < TYPED.length; i++) {
+      let chr = TYPED[i];
+      if (gen.random() < 0.6) chr = GLITCH[gen.integers(0, GLITCH.length)];
+      if (gen.random() < f) {
+        const v = Math.floor(255 * f);
+        out.push([chr, c0 + i, row, [v, Math.floor(v * 0.6), Math.floor(v * 0.75)]]);
+      }
+    }
+  } else if (t > 9.35 && blink) {
+    out.push(["_", Math.floor(COLS / 2), row, [220, 230, 255]]);
+  }
+  return out;
 }
 
-function rasterize(t){
- buildPetals(t);
-
- Lg.fill(0);
- Cg.fill(0);
- Dg.fill(-3);
- Fg.fill(0);
- Pg.fill(0);
-
- const s=ss(.9,2.6,t)*
-  (1+.02*Math.sin(TAU*(t-6)/2.4)*ss(6,6.8,t));
-
- if(s<=0)return;
-
- const yaw=.4+.32*t;
- const cy=Math.cos(yaw);
- const sy=Math.sin(yaw);
-
- const tauArr=new Float32Array(NPET+NC);
-
- function putPoint(id,x,y,z,nx,ny,nz,
-                   col,ao,pid,delay,jit,flyingAllowed){
-  let px=x*s;
-  let py=y*s;
-  let pz=z*s;
-
-  let rx=px*cy-py*sy;
-  let ry=px*sy+py*cy;
-  let rz=pz;
-
-  const tau=Math.max(0,t-delay);
-  const brk=Math.max(0,tau-.3);
-
-  rx+=WIND[0]*tau*tau*1.5+jit[0]*Math.pow(brk,1.5)*.9;
-  ry+=WIND[1]*tau*tau*1.5+jit[1]*Math.pow(brk,1.5)*.9;
-  rz+=WIND[2]*tau*tau*1.5+jit[2]*Math.pow(brk,1.5)*.9;
-
-  rz+=.1*Math.sin(tau*5+pid%7)*brk;
-
-  const keep=brk===0||pid%9===0;
-  const fade=clamp(1-tau/1.5,0,1)*(keep?1:0);
-
-  if(fade<=0)return;
-
-  const flying=brk>0;
-
-  const depth=rx*CAM_D[0]+ry*CAM_D[1]+rz*CAM_D[2];
-
-  let nnx=nx*cy-ny*sy;
-  let nny=nx*sy+ny*cy;
-  let nnz=nz;
-
-  const nd=nnx*CAM_D[0]+nny*CAM_D[1]+nnz*CAM_D[2];
-
-  if(nd<0){
-   nnx=-nnx;
-   nny=-nny;
-   nnz=-nnz;
+// ---------------- glyph cache ----------------
+const glyphCache = new Map();
+function glyph(chr, rgb) {
+  const key = chr + "|" + rgb;
+  let g = glyphCache.get(key);
+  if (!g) {
+    g = { chr, color: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`, w: cw };
+    glyphCache.set(key, g);
   }
-
-  const ndAbs=Math.abs(nd);
-
-  const diff=Math.max(0,
-   nnx*LIGHT_N[0]+nny*LIGHT_N[1]+nnz*LIGHT_N[2]
-  );
-
-  const spec=Math.pow(Math.max(0,
-   nnx*HALF[0]+nny*HALF[1]+nnz*HALF[2]
-  ),24);
-
-  const lum=(.25+.95*diff+.3*Math.pow(1-ndAbs,2))*
-             (.35+.65*ao);
-
-  const dof=.55+.45*clamp((depth+.8)/1.6,0,1);
-
-  const k=5/(5-depth);
-  const sx=rx*k;
-  const sy2=(rx*0+ry*CAM_UP[1]+rz*CAM_UP[2])*k;
-
-  const cc=Math.floor((W/2+sx*SCALE)/cw);
-  const rr=Math.floor((CY-sy2*SCALE)/ch);
-
-  if(cc<0||cc>=COLS||rr<0||rr>=ROWS)return;
-
-  const cell=rr*COLS+cc;
-
-  // Front-most surface wins
-  if(depth<Dg[cell])return;
-
-  const brightness=clamp((lum+.45*spec)*dof*fade,0,1);
-
-  Dg[cell]=depth;
-  Lg[cell]=brightness;
-  Fg[cell]=flying?1:0;
-  Pg[cell]=pid;
-
-  const factor=dof*fade;
-
-  for(let c=0;c<3;c++){
-   Cg[cell*3+c]=(
-    col[c]*lum*1.2+.45*spec
-   )*factor;
-  }
- }
-
- // Petals
- for(let p=0;p<PN;p++){
-  const pet=P[p];
-
-  for(let i=0;i<U;i++){
-   for(let j=0;j<V;j++){
-    const id=(p*U+i)*V+j;
-
-    const jitter=[
-     JIT[id*3],
-     JIT[id*3+1],
-     JIT[id*3+2]
-    ];
-
-    const rgb=[
-     PCOL[id*3],
-     PCOL[id*3+1],
-     PCOL[id*3+2]
-    ];
-
-    putPoint(
-     id,
-     pos[id*3],pos[id*3+1],pos[id*3+2],
-     normals[id*3],normals[id*3+1],normals[id*3+2],
-     rgb,AO[id],PID[id],pet.delay,jitter,true
-    );
-   }
-  }
- }
-
- // Center
- for(let i=0;i<NC;i++){
-  const cp=centerPosition(i,t);
-  const cn=centerNormal(i);
-
-  putPoint(
-   i,
-   cp[0],cp[1],cp[2],
-   cn[0],cn[1],cn[2],
-   [CCOL[i*3],CCOL[i*3+1],CCOL[i*3+2]],
-   1,CPID[i],BLOW_START+1.15,
-   [CJIT[i*3],CJIT[i*3+1],CJIT[i*3+2]],true
-  );
- }
+  return g;
 }
 
-// =====================================
-// EDGE DETECTION
-// =====================================
+// ---------------- main loop ----------------
+const gen = makeRng(5);
+const firstOn = new Float64Array(ROWS * COLS).fill(Infinity);
+let lastT = 0;
+let startTime = performance.now();
+let frame = 0;
 
-const edge=new Uint8Array(SIZE);
-const edgeChar=new Array(SIZE);
+function draw(t) {
+  ctx.fillStyle = BG;
+  ctx.fillRect(0, 0, W, H);
 
-function edges(){
- for(let r=0;r<ROWS;r++){
-  for(let c=0;c<COLS;c++){
-   const id=r*COLS+c;
-   const filled=Lg[id]>.03;
+  const ok = rasterize(t);
+  if (ok) {
+    const { edge, ech } = edgeChars();
+    const filled = new Uint8Array(ROWS * COLS);
+    const chars = new Array(ROWS * COLS);
+    const colr = new Float64Array(ROWS * COLS * 3);
 
-   if(!filled){
-    edge[id]=0;
-    continue;
-   }
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const idx = r * COLS + c;
+        const lum = Lg[idx];
+        if (lum <= 0.03) continue;
+        filled[idx] = 1;
+        let chr;
+        if (lum > 0.86) chr = MSG_GRID[r][c];
+        else chr = RAMP_ARR[Math.min(RAMP_ARR.length - 1, Math.floor(lum * (RAMP_ARR.length - 1)))];
+        if (edge[idx]) chr = ech[idx];
+        if (Fg[idx]) chr = LETTERS[Pg[idx] % LETTERS.length];
 
-   const F=Dg[id];
+        let cr = Cg[idx * 3], cg = Cg[idx * 3 + 1], cb = Cg[idx * 3 + 2];
+        if (edge[idx]) { cr = cr * 1.25 + 0.06; cg = cg * 1.25 + 0.06; cb = cb * 1.25 + 0.06; }
+        chars[idx] = chr;
+        colr[idx * 3] = cr;
+        colr[idx * 3 + 1] = cg;
+        colr[idx * 3 + 2] = cb;
+      }
+    }
 
-   const right=c+1<COLS?Dg[id+1]:-3;
-   const left=c>0?Dg[id-1]:-3;
-   const down=r+1<ROWS?Dg[id+COLS]:-3;
-   const up=r>0?Dg[id-COLS]:-3;
+    // settle glitch
+    let glitchMask = null;
+    if (t < 5.5) {
+      glitchMask = new Uint8Array(ROWS * COLS);
+      for (let idx = 0; idx < ROWS * COLS; idx++) {
+        if (filled[idx]) {
+          if (firstOn[idx] === Infinity) firstOn[idx] = t;
+          if (t - firstOn[idx] < SETTLE[idx]) glitchMask[idx] = 1;
+        } else {
+          firstOn[idx] = Infinity;
+        }
+      }
+    }
 
-   const jump=Math.max(
-    Math.abs(F-right),
-    Math.abs(F-left),
-    Math.abs(F-down),
-    Math.abs(F-up)
-   );
+    ctx.font = FONT;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
 
-   const maxN=Math.max(right,left,down,up);
-
-   const isEdge=jump>.35&&
-    (jump>2||F>=maxN);
-
-   edge[id]=isEdge&&!Fg[id]?1:0;
-
-   const gx=(right-left)/cw;
-   const gy=(down-up)/ch;
-
-   const a=(Math.atan2(-gx,-gy)*180/Math.PI+360)%180;
-
-   edgeChar[id]=
-    (a<22.5||a>=157.5)?"-":
-    a<67.5?"/":
-    a<112.5?"|":"\\";
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const idx = r * COLS + c;
+        if (!filled[idx]) continue;
+        let chr = chars[idx];
+        if (glitchMask && glitchMask[idx]) {
+          chr = GLITCH[gen.integers(0, GLITCH.length)];
+        }
+        if (chr === " ") continue;
+        let cr = colr[idx * 3], cg = colr[idx * 3 + 1], cb = colr[idx * 3 + 2];
+        if (glitchMask && glitchMask[idx]) {
+          cr = cr * 0.5 + 0.45;
+          cg = cg * 0.5 + 0.45;
+          cb = cb * 0.5 + 0.45;
+        }
+        cr = clamp(cr, 0, 1); cg = clamp(cg, 0, 1); cb = clamp(cb, 0, 1);
+        const R = Math.floor(cr * 255 / 10) * 10;
+        const G = Math.floor(cg * 255 / 10) * 10;
+        const B = Math.floor(cb * 255 / 10) * 10;
+        if (R === 0 && G === 0 && B === 0) continue;
+        const g = glyph(chr, [R, G, B]);
+        ctx.fillStyle = g.color;
+        ctx.fillText(chr, c * cw, r * ch);
+      }
+    }
   }
- }
+
+  // text layer
+  ctx.font = FONT;
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  const tl = textLayer(t, gen);
+  for (let i = 0; i < tl.length; i++) {
+    const [chr, cc, rr, rgb] = tl[i];
+    if (chr === " ") continue;
+    ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+    ctx.fillText(chr, cc * cw, rr * ch);
+  }
+
+  // glow passes (approx: two small offscreen downscales added back)
+  const tmp = document.createElement("canvas");
+  tmp.width = Math.floor(W / 5);
+  tmp.height = Math.floor(H / 5);
+  const tctx = tmp.getContext("2d");
+  tctx.imageSmoothingEnabled = true;
+  tctx.drawImage(canvas, 0, 0, tmp.width, tmp.height);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(tmp, 0, 0, W, H);
+
+  tmp.width = Math.floor(W / 18);
+  tmp.height = Math.floor(H / 18);
+  tctx.drawImage(canvas, 0, 0, tmp.width, tmp.height);
+  ctx.drawImage(tmp, 0, 0, W, H);
+  ctx.globalCompositeOperation = "source-over";
 }
 
-// =====================================
-// TEXT LAYER
-// =====================================
+function loop() {
+  const now = performance.now();
+  let t = ((now - startTime) / 1000) % DURATION;
+  if (t < lastT) firstOn.fill(Infinity);
+  lastT = t;
 
-const textRandom=RNG(5);
-
-function textLayer(t){
- const row=Math.floor(CY/ch);
- const blink=(t*2.2)%1<.55;
- const result=[];
-
- if(t<.3){
-  if(blink)result.push(["_",Math.floor(COLS/2),row,220,230,255]);
- }
- else if(t<.85){
-  const n=Math.floor((t-.3)/.55*TYPED.length)+1;
-  const s=TYPED.slice(0,n)+"_";
-  const c0=Math.floor(COLS/2)-Math.floor(TYPED.length/2);
-
-  for(let i=0;i<s.length;i++)
-   result.push([s[i],c0+i,row,220,230,255]);
- }
- else if(t<1.3){
-  const f=1-(t-.85)/.45;
-  const c0=Math.floor(COLS/2)-Math.floor(TYPED.length/2);
-
-  for(let i=0;i<TYPED.length;i++){
-   let ch=TYPED[i];
-
-   if(textRandom()<.6)
-    ch=GLITCH[randInt(GLITCH.length)];
-
-   if(textRandom()<f){
-    const v=Math.floor(255*f);
-    result.push([ch,c0+i,row,v,Math.floor(v*.6),Math.floor(v*.75)]);
-   }
-  }
- }
- else if(t>9.35&&blink){
-  result.push(["_",Math.floor(COLS/2),row,220,230,255]);
- }
-
- return result;
+  draw(t);
+  requestAnimationFrame(loop);
 }
 
-// =====================================
-// DRAW
-// =====================================
-
-function draw(t){
- ctx.fillStyle="#000";
- ctx.fillRect(0,0,W,H);
-
- rasterize(t);
- edges();
-
- const chars=new Array(SIZE);
- const colors=new Array(SIZE);
-
- for(let id=0;id<SIZE;id++){
-  const lum=Lg[id];
-
-  let ch=RAMP[
-   clamp(Math.floor(lum*(RAMP.length-1)),0,RAMP.length-1)
-  ];
-
-  if(lum>.86){
-   const r=Math.floor(id/COLS);
-   const c=id%COLS;
-   ch=MESSAGE[(r*COLS+c)%MESSAGE.length];
-  }
-
-  if(edge[id])ch=edgeChar[id];
-
-  if(Fg[id])
-   ch=LETTERS[Pg[id]%LETTERS.length];
-
-  chars[id]=ch;
-
-  let rr=Cg[id*3];
-  let gg=Cg[id*3+1];
-  let bb=Cg[id*3+2];
-
-  if(edge[id]){
-   rr=rr*1.25+.06;
-   gg=gg*1.25+.06;
-   bb=bb*1.25+.06;
-  }
-
-  if(t<5.5){
-   if(Lg[id]>.03&&firstOn[id]===Infinity)
-    firstOn[id]=t;
-
-   if(Lg[id]<=.03)
-    firstOn[id]=Infinity;
-
-   const glitch=Lg[id]>.03&&
-    (t-firstOn[id])<SETTLE[id];
-
-   if(glitch){
-    rr=rr*.5+.45;
-    gg=gg*.5+.45;
-    bb=bb*.5+.45;
-    chars[id]=GLITCH[randInt(GLITCH.length)];
-   }
-  }
-
-  colors[id]=[
-   Math.floor(clamp(rr,0,1)*255/10)*10,
-   Math.floor(clamp(gg,0,1)*255/10)*10,
-   Math.floor(clamp(bb,0,1)*255/10)*10
-  ];
- }
-
- ctx.font=font;
- ctx.textBaseline="top";
-
- // Draw ASCII surface
- for(let r=0;r<ROWS;r++){
-  for(let c=0;c<COLS;c++){
-   const id=r*COLS+c;
-
-   if(Lg[id]<=.03)continue;
-
-   const ch=chars[id];
-   if(ch===" ")continue;
-
-   const rgb=colors[id];
-   if(rgb[0]===0&&rgb[1]===0&&rgb[2]===0)continue;
-
-   ctx.fillStyle=`rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-   ctx.fillText(ch,c*cw,r*ch);
-  }
- }
-
- // Bloom typing
- const texts=textLayer(t);
-
- ctx.font="bold 10px monospace";
-
- for(const item of texts){
-  const [ch,c,r,red,green,blue]=item;
-
-  ctx.fillStyle=`rgb(${red},${green},${blue})`;
-  ctx.fillText(ch,c*cw,r*ch);
- }
-
- // Additive glow approximation
- ctx.globalCompositeOperation="lighter";
- ctx.globalAlpha=.10;
- ctx.drawImage(canvas,0,0,W/5,H/5);
- ctx.drawImage(canvas,0,0,W/18,H/18);
- ctx.globalAlpha=1;
- ctx.globalCompositeOperation="source-over";
-}
-
-// =====================================
-// ANIMATION LOOP
-// =====================================
-
-let start=performance.now();
-let lastT=0;
-let running=true;
-
-function animate(now){
- if(!running)return;
-
- const t=((now-start)/1000)%DURATION;
-
- if(t<lastT){
-  firstOn.fill(Infinity);
- }
-
- lastT=t;
-
- draw(t);
-
- requestAnimationFrame(animate);
-}
-
-requestAnimationFrame(animate);
-
-document.addEventListener("visibilitychange",()=>{
- if(!document.hidden&&running){
-  start=performance.now()-lastT*1000;
- }
+// reset on space
+window.addEventListener("keydown", e => {
+  if (e.key === " ") startTime = performance.now();
 });
 
+requestAnimationFrame(loop);
 </script>
 </body>
 </html>
-
