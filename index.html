@@ -1,122 +1,814 @@
-<!doctype html>
+
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta name="theme-color" content="#000000">
-<title></title>
+<title>bloom3d</title>
 <style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}
-body{display:grid;place-items:center}
-canvas{display:block;width:100vw;height:100dvh;background:#000;touch-action:manipulation}
+*{margin:0;padding:0}
+html,body{
+ width:100%;height:100%;
+ overflow:hidden;background:#000;
+}
+canvas{
+ width:100%;height:100%;
+ display:block;
+}
 </style>
 </head>
 <body>
 <canvas id="screen"></canvas>
+
 <script>
-(() => {
 "use strict";
-const canvas=document.getElementById("screen"), ctx=canvas.getContext("2d",{alpha:false});
-const W=960,H=760,CELL=10;
-let cols=96,rows=76,frame=0,last=0;
-const OPEN=1.6,WAKE=2.9,BLINK1=4.6,SPIN_UP=5.1,BLINK2=6.9,CLOSE=8.3,DISSOLVE=8.75,LOOP=11.2;
-const chars=" .,:;!iIlTFLCG08#%@";
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const smooth=(a,b,x)=>{let t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
-const mix=(a,b,t)=>a+(b-a)*t;
-function resize(){
- const dpr=Math.min(devicePixelRatio||1,2),w=innerWidth,h=innerHeight;
- canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
- ctx.setTransform(dpr,0,0,dpr,0,0);
- cols=Math.max(50,Math.floor(w/8));rows=Math.max(40,Math.floor(h/8));
+
+// =====================================
+// ORIGINAL BLOOM3D - JAVASCRIPT PORT
+// =====================================
+
+const W=960,H=760;
+const FONT_SIZE=10;
+const FPS=30;
+const DURATION=10;
+
+const MESSAGE="let it bloom ";
+const TYPED="bloom()";
+const RAMP=".:;=+*xo%#&@";
+const GLITCH="01<>{}[]#$%&*+=?!ABXZ";
+
+const ELEV=55*Math.PI/180;
+const SCALE=265;
+const CY=H*.56;
+
+const LIGHT=[-.45,-.75,.9];
+const WIND=[1.7,0,.75];
+
+const LAYERS=[
+ [6,1,.34,80,2,5.2,.70,0,1],
+ [6,.80,.30,58,2.3,5.5,.50,Math.PI/6,.95],
+ [5,.62,.27,40,2.6,5.8,.35,.30,.90],
+ [4,.46,.24,26,2.9,6.1,.20,.90,.85]
+];
+
+const BLOW_START=7.6;
+
+const canvas=document.getElementById("screen");
+const ctx=canvas.getContext("2d",{alpha:false});
+
+canvas.width=W;
+canvas.height=H;
+
+const font="bold 10px Consolas, monospace";
+ctx.font=font;
+
+const cw=ctx.measureText("M").width;
+const ch=12;
+
+const COLS=Math.floor(W/cw);
+const ROWS=Math.floor(H/ch);
+const SIZE=COLS*ROWS;
+
+const TAU=Math.PI*2;
+
+// =====================================
+// SEEDED RANDOM
+// =====================================
+
+function RNG(seed){
+ let x=seed>>>0;
+ return function(){
+  x=(x+0x6D2B79F5)|0;
+  let t=Math.imul(x^(x>>>15),1|x);
+  t=(t+Math.imul(t^(t>>>7),61|t))^t;
+  return ((t^(t>>>14))>>>0)/4294967296;
+ };
 }
-addEventListener("resize",resize);resize();
-function phase(t,a,b){return smooth(a,b,t)}
-function aperture(t){
- let o=phase(t,.15,OPEN);
- let b1=1-.94*(phase(t,BLINK1-.12,BLINK1)* (1-phase(t,BLINK1+.12,BLINK1+.42)));
- let b2=1-.96*(phase(t,BLINK2-.12,BLINK2)* (1-phase(t,BLINK2+.12,BLINK2+.42)));
- let shut=1-.98*phase(t,CLOSE,DISSOLVE);
- return Math.max(.025,o*b1*b2*shut);
+
+const random=RNG(11);
+
+function rand(a,b){
+ return a+(b-a)*random();
 }
-function rgb(r,g,b,a=1){return `rgba(${r|0},${g|0},${b|0},${a})`}
-function draw(){
- const t=(performance.now()/1000)%LOOP,ap=aperture(t),spin=mix(.3,2.4,phase(t,SPIN_UP,7.3));
- const w=innerWidth,h=innerHeight,scale=Math.min(w/960,h/760);
- const cx=w/2,cy=h*.49,rx=Math.min(w*.405,430*scale),ry=Math.min(h*.29,205*scale);
- ctx.fillStyle="#000";ctx.fillRect(0,0,w,h);
- // subtle red aura
- const aura=ctx.createRadialGradient(cx,cy,10,cx,cy,Math.max(rx,ry)*1.25);
- aura.addColorStop(0,`rgba(120,0,10,${.10*ap})`);aura.addColorStop(1,"rgba(0,0,0,0)");
- ctx.fillStyle=aura;ctx.fillRect(0,0,w,h);
- const cell=Math.max(6,Math.min(11,w/90)),font=cell*1.12;
- ctx.font=`${font}px "Courier New",monospace`;ctx.textAlign="center";ctx.textBaseline="middle";
- const startX=cx-rx- cell*1.2,endX=cx+rx+cell*1.2;
- const startY=cy-ry- cell*2,endY=cy+ry+cell*2;
- // pixel-like character rendering of a shaded eyeball
- for(let y=startY;y<=endY;y+=cell){
-  for(let x=startX;x<=endX;x+=cell){
-   const nx=(x-cx)/rx,ny=(y-cy)/ry;
-   if(Math.abs(nx)>1.08||Math.abs(ny)>1.2)continue;
-   const lid=ap*(.12+.88*Math.sqrt(Math.max(0,1-nx*nx)));
-   const inside=Math.abs(ny)<lid;
-   const upper=Math.abs(ny-lid)<.075,lower=Math.abs(ny+lid)<.075;
-   const edge=Math.abs(nx*nx+ny*ny-1);
-   const irisX=.03,irisY=.015,dx=(nx-irisX),dy=(ny-irisY)/Math.max(.15,ap);
-   const ir=Math.sqrt(dx*dx+dy*dy);
-   const irisR=.43, pupilR=.18;
-   let r=0,g=0,b=0,brightness=0,glyph=" ";
-   if(upper||lower){
-    brightness=upper?1:.72;r=upper?210:120;g=upper?30:20;b=upper?42:25;
-    glyph=upper?"#":"=";
-   } else if(inside){
-    // spherical white of the eye, shaded at the edges
-    const sphere=Math.sqrt(Math.max(0,1-Math.min(1,nx*nx*.78+ny*ny*.9)));
-    brightness=.35+.55*sphere;
-    r=150+brightness*95;g=150+brightness*95;b=155+brightness*95;
-    glyph=chars[Math.floor(clamp(brightness,0,1)*(chars.length-1))];
-    if(ir<irisR){
-      const ring=clamp((irisR-ir)/.08,0,1);
-      const rays=(Math.sin(Math.atan2(dy,dx)*19+ir*48)+Math.cos(Math.atan2(dy,dx)*11-ir*34))*.5;
-      const shade=clamp(.48+.28*rays+.24*(1-ir/irisR),0,1);
-      r=150+105*shade;g=5+22*shade;b=18+28*shade;
-      glyph=ir<pupilR?"@":(ring>.5?(rays>.25?"#":"*"):(rays>0?":":";"));
-    }
-    // three rotating tomoe around the pupil
-    for(let k=0;k<3;k++){
-      const a=spin*t + k*Math.PI*2/3;
-      const tx=irisX+Math.cos(a)*.285,ty=irisY+Math.sin(a)*.285*ap;
-      const d=Math.hypot((nx-tx), (ny-ty)/Math.max(.15,ap));
-      if(d<.047){
-       r=255;g=28;b=38;glyph=d<.022?"@":"#";
-      }
-    }
-   } else if(edge<.035 && ap>.08){
-    r=145;g=12;b=25;glyph="#";
-   } else continue;
-   const flicker=.88+.12*Math.sin(frame*.08+x*.035+y*.02);
-   if(t>DISSOLVE && Math.random()<phase(t,DISSOLVE,LOOP)*.55)continue;
-   ctx.fillStyle=rgb(r*flicker,g*flicker,b*flicker,.95);
-   ctx.fillText(glyph,x,y);
+
+function randInt(n){
+ return Math.floor(random()*n);
+}
+
+function clamp(x,a,b){
+ return Math.max(a,Math.min(b,x));
+}
+
+function ss(a,b,x){
+ const k=clamp((x-a)/(b-a),0,1);
+ return k*k*(3-2*k);
+}
+
+function norm(v){
+ const l=Math.hypot(v[0],v[1],v[2])+1e-9;
+ return [v[0]/l,v[1]/l,v[2]/l];
+}
+
+function dot(a,b){
+ return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+}
+
+function cross(a,b){
+ return [
+  a[1]*b[2]-a[2]*b[1],
+  a[2]*b[0]-a[0]*b[2],
+  a[0]*b[1]-a[1]*b[0]
+ ];
+}
+
+// =====================================
+// PETAL DATA
+// =====================================
+
+const U=64,V=45;
+const P=[];
+
+for(let li=0;li<LAYERS.length;li++){
+ const [n,L,Wd,op,t0,t1,curl,az,tint]=LAYERS[li];
+
+ for(let k=0;k<n;k++){
+  P.push({
+   theta:az+TAU*k/n+rand(-.08,.08),
+   L:L*rand(.95,1.05),
+   W:Wd,
+   open:op*Math.PI/180,
+   t0:t0+rand(-.1,.1),
+   t1,
+   curl,
+   tint:tint*rand(.8,1.1),
+   delay:BLOW_START+.22*li+rand(0,.35)
+  });
+ }
+}
+
+const PN=P.length;
+const NPET=PN*U*V;
+
+const JIT=new Float32Array(NPET*3);
+const PID=new Int32Array(NPET);
+
+for(let i=0;i<NPET;i++){
+ JIT[i*3]=rand(-1,1)*.6;
+ JIT[i*3+1]=rand(-1,1)*.6;
+ JIT[i*3+2]=rand(-1,1)*.9;
+ PID[i]=randInt(10000);
+}
+
+// =====================================
+// COLORS
+// =====================================
+
+const STOPS=[
+ [.70,.02,.20],
+ [1,.12,.38],
+ [1,.42,.62],
+ [1,.80,.84]
+];
+
+const PCOL=new Float32Array(NPET*3);
+const AO=new Float32Array(NPET);
+
+for(let p=0;p<PN;p++){
+ for(let i=0;i<U;i++){
+  const cu=i/(U-1)*3;
+  const i0=Math.min(Math.floor(cu),2);
+  const fr=cu-i0;
+
+  const base=[
+   STOPS[i0][0]*(1-fr)+STOPS[i0+1][0]*fr,
+   STOPS[i0][1]*(1-fr)+STOPS[i0+1][1]*fr,
+   STOPS[i0][2]*(1-fr)+STOPS[i0+1][2]*fr
+  ];
+
+  for(let j=0;j<V;j++){
+   const id=(p*U+i)*V+j;
+   const tint=P[p].tint;
+
+   for(let c=0;c<3;c++)
+    PCOL[id*3+c]=base[c]*tint;
+
+   const uu=i/(U-1);
+   const vv=j/(V-1)*2-1;
+
+   AO[id]=(
+    .25+.75*Math.pow(uu,.8)
+   )*(1-.35*Math.pow(Math.abs(vv),3));
   }
  }
- // curved lids with glowing ASCII-like strokes
- ctx.save();ctx.strokeStyle=`rgba(235,25,42,${.65*ap})`;ctx.lineWidth=1.3;
- ctx.shadowColor="#e00020";ctx.shadowBlur=14;
- ctx.beginPath();ctx.ellipse(cx,cy,rx,ry*ap,0,Math.PI,Math.PI*2);ctx.stroke();
- ctx.beginPath();ctx.ellipse(cx,cy,rx,ry*ap,0,0,Math.PI);ctx.stroke();ctx.restore();
- // message remains visible, like the source's terminal inscription
- if(t>WAKE*.65){
-  const alpha=clamp((t-WAKE*.65)/.55,0,1)*(t<CLOSE?1:1-phase(t,CLOSE,LOOP));
-  ctx.save();ctx.globalAlpha=alpha;ctx.textAlign="center";ctx.font=`${Math.max(12,cell*1.35)}px monospace`;
-  ctx.fillStyle="#d8d8d8";ctx.shadowColor="#b00018";ctx.shadowBlur=10;
-  ctx.fillText("I see you",cx,cy+ry+cell*4.5);ctx.restore();
- }
- frame++;
 }
-function loop(now){if(now-last>30){draw();last=now}requestAnimationFrame(loop)}
-requestAnimationFrame(loop);
-})();
+
+// =====================================
+// FLOWER CENTER
+// =====================================
+
+const NC=2600;
+
+const CR=new Float32Array(NC);
+const CA=new Float32Array(NC);
+const CJIT=new Float32Array(NC*3);
+const CPID=new Int32Array(NC);
+const CCOL=new Float32Array(NC*3);
+
+for(let i=0;i<NC;i++){
+ CR[i]=Math.sqrt((i+.5)/NC);
+ CA[i]=i*2.39996323;
+
+ CJIT[i*3]=rand(-1,1)*.5;
+ CJIT[i*3+1]=rand(-1,1)*.5;
+ CJIT[i*3+2]=rand(-1,1)*.9;
+
+ CPID[i]=randInt(10000);
+
+ const r=CR[i];
+ CCOL[i*3]=1;
+ CCOL[i*3+1]=.85*(1-r)+.45*r;
+ CCOL[i*3+2]=.35*(1-r)+.08*r;
+}
+
+// =====================================
+// CAMERA
+// =====================================
+
+const CAM_D=[
+ 0,
+ -Math.cos(ELEV),
+ Math.sin(ELEV)
+];
+
+const CAM_UP=[
+ 0,
+ Math.sin(ELEV),
+ Math.cos(ELEV)
+];
+
+const LIGHT_N=norm(LIGHT);
+const HALF=norm([
+ LIGHT_N[0]+CAM_D[0],
+ LIGHT_N[1]+CAM_D[1],
+ LIGHT_N[2]+CAM_D[2]
+]);
+
+// =====================================
+// PETAL GEOMETRY
+// =====================================
+
+const pos=new Float32Array(NPET*3);
+const normals=new Float32Array(NPET*3);
+
+function buildPetals(t){
+ const du=1/(U-1);
+
+ for(let p=0;p<PN;p++){
+  const pet=P[p];
+
+  const prog=ss(pet.t0,pet.t1,t);
+
+  const alpha=.104719755+
+   (pet.open-.104719755)*prog;
+
+  const rho=new Float32Array(U);
+  const zline=new Float32Array(U);
+  const phi=new Float32Array(U);
+
+  for(let i=0;i<U;i++){
+   const u=i/(U-1);
+
+   phi[i]=alpha*(.25+.75*u)+
+          pet.curl*prog*u*u;
+
+   rho[i]=Math.sin(phi[i])*du*pet.L+
+          (i?rho[i-1]:0);
+
+   zline[i]=Math.cos(phi[i])*du*pet.L+
+            (i?zline[i-1]:0);
+  }
+
+  for(let i=0;i<U;i++){
+   const u=i/(U-1);
+
+   const width=pet.W*
+    Math.pow(Math.sin(Math.PI*Math.pow(u,1.6)),.7);
+
+   for(let j=0;j<V;j++){
+    const v=j/(V-1)*2-1;
+
+    const offT=v*width;
+    const offN=.55*v*v*width;
+
+    const R=.04+rho[i]-offN*Math.cos(phi[i]);
+    const Z=zline[i]+offN*Math.sin(phi[i]);
+
+    const th=pet.theta;
+
+    const x=R*Math.cos(th)-offT*Math.sin(th);
+    const y=R*Math.sin(th)+offT*Math.cos(th);
+
+    const id=(p*U+i)*V+j;
+
+    pos[id*3]=x;
+    pos[id*3+1]=y;
+    pos[id*3+2]=Z;
+   }
+  }
+
+  // Surface normals
+  for(let i=0;i<U;i++){
+   for(let j=0;j<V;j++){
+    const id=(p*U+i)*V+j;
+
+    const ia=Math.max(0,i-1);
+    const ib=Math.min(U-1,i+1);
+    const ja=Math.max(0,j-1);
+    const jb=Math.min(V-1,j+1);
+
+    const a=(p*U+ia)*V+j;
+    const b=(p*U+ib)*V+j;
+    const c=(p*U+i)*V+ja;
+    const d=(p*U+i)*V+jb;
+
+    const dx=[
+     pos[b*3]-pos[a*3],
+     pos[b*3+1]-pos[a*3+1],
+     pos[b*3+2]-pos[a*3+2]
+    ];
+
+    const dy=[
+     pos[d*3]-pos[c*3],
+     pos[d*3+1]-pos[c*3+1],
+     pos[d*3+2]-pos[c*3+2]
+    ];
+
+    const n=norm(cross(dx,dy));
+
+    normals[id*3]=n[0];
+    normals[id*3+1]=n[1];
+    normals[id*3+2]=n[2];
+   }
+  }
+ }
+}
+
+// =====================================
+// CENTER GEOMETRY
+// =====================================
+
+function centerPosition(i,t){
+ const rc=.17*ss(3,5.5,t);
+ const r=CR[i]*rc;
+ return [
+  r*Math.cos(CA[i]),
+  r*Math.sin(CA[i]),
+  .10+.10*(1-CR[i]*CR[i])*ss(3,5.5,t)
+ ];
+}
+
+function centerNormal(i){
+ return norm([
+  Math.cos(CA[i])*CR[i]*.7,
+  Math.sin(CA[i])*CR[i]*.7,
+  1
+ ]);
+}
+
+// =====================================
+// RASTERIZER
+// =====================================
+
+const Lg=new Float32Array(SIZE);
+const Cg=new Float32Array(SIZE*3);
+const Dg=new Float32Array(SIZE);
+const Fg=new Uint8Array(SIZE);
+const Pg=new Int32Array(SIZE);
+
+const firstOn=new Float32Array(SIZE);
+const SETTLE=new Float32Array(SIZE);
+
+const LETTERS=[...MESSAGE].filter(c=>c!==" ");
+
+for(let i=0;i<SIZE;i++){
+ firstOn[i]=Infinity;
+ SETTLE[i]=.12+rand(0,.5);
+}
+
+const glyphCache=new Map();
+
+function glyph(ch,r,g,b){
+ const key=ch+"|"+r+","+g+","+b;
+
+ if(glyphCache.has(key))
+  return glyphCache.get(key);
+
+ const c=document.createElement("canvas");
+ c.width=Math.ceil(cw)+2;
+ c.height=ch=== " " ? 12 : 13;
+
+ const x=c.getContext("2d");
+ x.font=font;
+ x.textBaseline="top";
+ x.fillStyle=`rgb(${r},${g},${b})`;
+ x.fillText(ch,0,0);
+
+ glyphCache.set(key,c);
+ return c;
+}
+
+function rasterize(t){
+ buildPetals(t);
+
+ Lg.fill(0);
+ Cg.fill(0);
+ Dg.fill(-3);
+ Fg.fill(0);
+ Pg.fill(0);
+
+ const s=ss(.9,2.6,t)*
+  (1+.02*Math.sin(TAU*(t-6)/2.4)*ss(6,6.8,t));
+
+ if(s<=0)return;
+
+ const yaw=.4+.32*t;
+ const cy=Math.cos(yaw);
+ const sy=Math.sin(yaw);
+
+ const tauArr=new Float32Array(NPET+NC);
+
+ function putPoint(id,x,y,z,nx,ny,nz,
+                   col,ao,pid,delay,jit,flyingAllowed){
+  let px=x*s;
+  let py=y*s;
+  let pz=z*s;
+
+  let rx=px*cy-py*sy;
+  let ry=px*sy+py*cy;
+  let rz=pz;
+
+  const tau=Math.max(0,t-delay);
+  const brk=Math.max(0,tau-.3);
+
+  rx+=WIND[0]*tau*tau*1.5+jit[0]*Math.pow(brk,1.5)*.9;
+  ry+=WIND[1]*tau*tau*1.5+jit[1]*Math.pow(brk,1.5)*.9;
+  rz+=WIND[2]*tau*tau*1.5+jit[2]*Math.pow(brk,1.5)*.9;
+
+  rz+=.1*Math.sin(tau*5+pid%7)*brk;
+
+  const keep=brk===0||pid%9===0;
+  const fade=clamp(1-tau/1.5,0,1)*(keep?1:0);
+
+  if(fade<=0)return;
+
+  const flying=brk>0;
+
+  const depth=rx*CAM_D[0]+ry*CAM_D[1]+rz*CAM_D[2];
+
+  let nnx=nx*cy-ny*sy;
+  let nny=nx*sy+ny*cy;
+  let nnz=nz;
+
+  const nd=nnx*CAM_D[0]+nny*CAM_D[1]+nnz*CAM_D[2];
+
+  if(nd<0){
+   nnx=-nnx;
+   nny=-nny;
+   nnz=-nnz;
+  }
+
+  const ndAbs=Math.abs(nd);
+
+  const diff=Math.max(0,
+   nnx*LIGHT_N[0]+nny*LIGHT_N[1]+nnz*LIGHT_N[2]
+  );
+
+  const spec=Math.pow(Math.max(0,
+   nnx*HALF[0]+nny*HALF[1]+nnz*HALF[2]
+  ),24);
+
+  const lum=(.25+.95*diff+.3*Math.pow(1-ndAbs,2))*
+             (.35+.65*ao);
+
+  const dof=.55+.45*clamp((depth+.8)/1.6,0,1);
+
+  const k=5/(5-depth);
+  const sx=rx*k;
+  const sy2=(rx*0+ry*CAM_UP[1]+rz*CAM_UP[2])*k;
+
+  const cc=Math.floor((W/2+sx*SCALE)/cw);
+  const rr=Math.floor((CY-sy2*SCALE)/ch);
+
+  if(cc<0||cc>=COLS||rr<0||rr>=ROWS)return;
+
+  const cell=rr*COLS+cc;
+
+  // Front-most surface wins
+  if(depth<Dg[cell])return;
+
+  const brightness=clamp((lum+.45*spec)*dof*fade,0,1);
+
+  Dg[cell]=depth;
+  Lg[cell]=brightness;
+  Fg[cell]=flying?1:0;
+  Pg[cell]=pid;
+
+  const factor=dof*fade;
+
+  for(let c=0;c<3;c++){
+   Cg[cell*3+c]=(
+    col[c]*lum*1.2+.45*spec
+   )*factor;
+  }
+ }
+
+ // Petals
+ for(let p=0;p<PN;p++){
+  const pet=P[p];
+
+  for(let i=0;i<U;i++){
+   for(let j=0;j<V;j++){
+    const id=(p*U+i)*V+j;
+
+    const jitter=[
+     JIT[id*3],
+     JIT[id*3+1],
+     JIT[id*3+2]
+    ];
+
+    const rgb=[
+     PCOL[id*3],
+     PCOL[id*3+1],
+     PCOL[id*3+2]
+    ];
+
+    putPoint(
+     id,
+     pos[id*3],pos[id*3+1],pos[id*3+2],
+     normals[id*3],normals[id*3+1],normals[id*3+2],
+     rgb,AO[id],PID[id],pet.delay,jitter,true
+    );
+   }
+  }
+ }
+
+ // Center
+ for(let i=0;i<NC;i++){
+  const cp=centerPosition(i,t);
+  const cn=centerNormal(i);
+
+  putPoint(
+   i,
+   cp[0],cp[1],cp[2],
+   cn[0],cn[1],cn[2],
+   [CCOL[i*3],CCOL[i*3+1],CCOL[i*3+2]],
+   1,CPID[i],BLOW_START+1.15,
+   [CJIT[i*3],CJIT[i*3+1],CJIT[i*3+2]],true
+  );
+ }
+}
+
+// =====================================
+// EDGE DETECTION
+// =====================================
+
+const edge=new Uint8Array(SIZE);
+const edgeChar=new Array(SIZE);
+
+function edges(){
+ for(let r=0;r<ROWS;r++){
+  for(let c=0;c<COLS;c++){
+   const id=r*COLS+c;
+   const filled=Lg[id]>.03;
+
+   if(!filled){
+    edge[id]=0;
+    continue;
+   }
+
+   const F=Dg[id];
+
+   const right=c+1<COLS?Dg[id+1]:-3;
+   const left=c>0?Dg[id-1]:-3;
+   const down=r+1<ROWS?Dg[id+COLS]:-3;
+   const up=r>0?Dg[id-COLS]:-3;
+
+   const jump=Math.max(
+    Math.abs(F-right),
+    Math.abs(F-left),
+    Math.abs(F-down),
+    Math.abs(F-up)
+   );
+
+   const maxN=Math.max(right,left,down,up);
+
+   const isEdge=jump>.35&&
+    (jump>2||F>=maxN);
+
+   edge[id]=isEdge&&!Fg[id]?1:0;
+
+   const gx=(right-left)/cw;
+   const gy=(down-up)/ch;
+
+   const a=(Math.atan2(-gx,-gy)*180/Math.PI+360)%180;
+
+   edgeChar[id]=
+    (a<22.5||a>=157.5)?"-":
+    a<67.5?"/":
+    a<112.5?"|":"\\";
+  }
+ }
+}
+
+// =====================================
+// TEXT LAYER
+// =====================================
+
+const textRandom=RNG(5);
+
+function textLayer(t){
+ const row=Math.floor(CY/ch);
+ const blink=(t*2.2)%1<.55;
+ const result=[];
+
+ if(t<.3){
+  if(blink)result.push(["_",Math.floor(COLS/2),row,220,230,255]);
+ }
+ else if(t<.85){
+  const n=Math.floor((t-.3)/.55*TYPED.length)+1;
+  const s=TYPED.slice(0,n)+"_";
+  const c0=Math.floor(COLS/2)-Math.floor(TYPED.length/2);
+
+  for(let i=0;i<s.length;i++)
+   result.push([s[i],c0+i,row,220,230,255]);
+ }
+ else if(t<1.3){
+  const f=1-(t-.85)/.45;
+  const c0=Math.floor(COLS/2)-Math.floor(TYPED.length/2);
+
+  for(let i=0;i<TYPED.length;i++){
+   let ch=TYPED[i];
+
+   if(textRandom()<.6)
+    ch=GLITCH[randInt(GLITCH.length)];
+
+   if(textRandom()<f){
+    const v=Math.floor(255*f);
+    result.push([ch,c0+i,row,v,Math.floor(v*.6),Math.floor(v*.75)]);
+   }
+  }
+ }
+ else if(t>9.35&&blink){
+  result.push(["_",Math.floor(COLS/2),row,220,230,255]);
+ }
+
+ return result;
+}
+
+// =====================================
+// DRAW
+// =====================================
+
+function draw(t){
+ ctx.fillStyle="#000";
+ ctx.fillRect(0,0,W,H);
+
+ rasterize(t);
+ edges();
+
+ const chars=new Array(SIZE);
+ const colors=new Array(SIZE);
+
+ for(let id=0;id<SIZE;id++){
+  const lum=Lg[id];
+
+  let ch=RAMP[
+   clamp(Math.floor(lum*(RAMP.length-1)),0,RAMP.length-1)
+  ];
+
+  if(lum>.86){
+   const r=Math.floor(id/COLS);
+   const c=id%COLS;
+   ch=MESSAGE[(r*COLS+c)%MESSAGE.length];
+  }
+
+  if(edge[id])ch=edgeChar[id];
+
+  if(Fg[id])
+   ch=LETTERS[Pg[id]%LETTERS.length];
+
+  chars[id]=ch;
+
+  let rr=Cg[id*3];
+  let gg=Cg[id*3+1];
+  let bb=Cg[id*3+2];
+
+  if(edge[id]){
+   rr=rr*1.25+.06;
+   gg=gg*1.25+.06;
+   bb=bb*1.25+.06;
+  }
+
+  if(t<5.5){
+   if(Lg[id]>.03&&firstOn[id]===Infinity)
+    firstOn[id]=t;
+
+   if(Lg[id]<=.03)
+    firstOn[id]=Infinity;
+
+   const glitch=Lg[id]>.03&&
+    (t-firstOn[id])<SETTLE[id];
+
+   if(glitch){
+    rr=rr*.5+.45;
+    gg=gg*.5+.45;
+    bb=bb*.5+.45;
+    chars[id]=GLITCH[randInt(GLITCH.length)];
+   }
+  }
+
+  colors[id]=[
+   Math.floor(clamp(rr,0,1)*255/10)*10,
+   Math.floor(clamp(gg,0,1)*255/10)*10,
+   Math.floor(clamp(bb,0,1)*255/10)*10
+  ];
+ }
+
+ ctx.font=font;
+ ctx.textBaseline="top";
+
+ // Draw ASCII surface
+ for(let r=0;r<ROWS;r++){
+  for(let c=0;c<COLS;c++){
+   const id=r*COLS+c;
+
+   if(Lg[id]<=.03)continue;
+
+   const ch=chars[id];
+   if(ch===" ")continue;
+
+   const rgb=colors[id];
+   if(rgb[0]===0&&rgb[1]===0&&rgb[2]===0)continue;
+
+   ctx.fillStyle=`rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+   ctx.fillText(ch,c*cw,r*ch);
+  }
+ }
+
+ // Bloom typing
+ const texts=textLayer(t);
+
+ ctx.font="bold 10px monospace";
+
+ for(const item of texts){
+  const [ch,c,r,red,green,blue]=item;
+
+  ctx.fillStyle=`rgb(${red},${green},${blue})`;
+  ctx.fillText(ch,c*cw,r*ch);
+ }
+
+ // Additive glow approximation
+ ctx.globalCompositeOperation="lighter";
+ ctx.globalAlpha=.10;
+ ctx.drawImage(canvas,0,0,W/5,H/5);
+ ctx.drawImage(canvas,0,0,W/18,H/18);
+ ctx.globalAlpha=1;
+ ctx.globalCompositeOperation="source-over";
+}
+
+// =====================================
+// ANIMATION LOOP
+// =====================================
+
+let start=performance.now();
+let lastT=0;
+let running=true;
+
+function animate(now){
+ if(!running)return;
+
+ const t=((now-start)/1000)%DURATION;
+
+ if(t<lastT){
+  firstOn.fill(Infinity);
+ }
+
+ lastT=t;
+
+ draw(t);
+
+ requestAnimationFrame(animate);
+}
+
+requestAnimationFrame(animate);
+
+document.addEventListener("visibilitychange",()=>{
+ if(!document.hidden&&running){
+  start=performance.now()-lastT*1000;
+ }
+});
+
 </script>
 </body>
 </html>
+
